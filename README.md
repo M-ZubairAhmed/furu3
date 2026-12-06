@@ -1,21 +1,19 @@
 # mws — macOS Worktree Spin-up
 
-> One command to spin up a dev workspace for any branch — git worktree + Cursor + Claude, wired together.
+> One command to spin up a dev workspace for any branch — git worktree + Claude session, wired together.
 
-A small macOS CLI that turns "I want to work on branch X" into a single command: it creates a git worktree, opens a fresh iTerm2 window in it, launches Cursor on the folder, and starts a named Claude session. Removing a worktree is just as easy — with safety checks so you don't throw away uncommitted or unpushed work.
+A small macOS CLI that turns "I want to work on branch X" into a single command: it creates a git worktree and opens a new tab in your current terminal (iTerm2 or Terminal.app) with a named Claude session running in it, the tab titled after the branch. Removing a worktree is just as easy — with safety checks so you don't throw away uncommitted or unpushed work.
 
 ## What it does
 
-- **`create`** — adds a git worktree, fetches the latest base branch from `origin`, creates (or reuses) a branch, then opens iTerm2 + Cursor + Claude on the new workspace.
+- **`create`** — adds a git worktree, fetches the latest base branch from `origin`, creates (or reuses) a branch, then opens a new terminal tab in the worktree running Claude (resuming a prior session for that branch if one exists).
 - **`remove`** — tears down a worktree and deletes its branch, refusing if work would be lost.
 - **`list`** — lists worktrees in the repo.
 - **`prune`** — cleans up stale worktree metadata and orphaned branches whose directories no longer exist.
 
 ## Requirements
 
-- **macOS** (uses `osascript` / iTerm2 automation)
-- **iTerm2** — `https://iterm2.com`
-- **Cursor** with the `cursor` shell command installed (Cursor → Command Palette → "Shell Command: Install 'cursor' command in PATH")
+- **macOS**
 - **Claude CLI** (`claude`) on your `PATH`
 - **git** (any recent version with worktree support, i.e. ≥ 2.5)
 
@@ -28,7 +26,7 @@ chmod +x mws.sh
 ./mws.sh --help
 ```
 
-No install step — run it directly from its directory with `./mws.sh`. The first run may trigger macOS prompts for Accessibility / Automation permissions so iTerm2 can be controlled via AppleScript — grant them to your terminal app.
+No install step — run it directly from its directory with `./mws.sh`.
 
 ## Usage
 
@@ -104,13 +102,10 @@ Runs `git worktree prune -v`, then deletes local branches whose worktree directo
 
 ## Notes
 
-- **macOS only.** The script automates iTerm2 via `osascript` and won't work on Linux/Windows.
-- **No Space isolation.** Earlier versions fullscreened windows to isolate each workspace to its own macOS Space. That was removed — windows now open in your current Space. macOS has no public API for assigning windows to Spaces without fullscreen or a tool like `yabai` (which requires partial SIP disable).
-- **Shell-quoting is safe.** Branch names and paths with spaces, apostrophes, or other shell metacharacters are passed to AppleScript as argv and escaped with `quoted form of` before hitting the iTerm2 shell session.
+- **New tab, not new window.** `create` opens a tab in the terminal you ran it from (detected via `$TERM_PROGRAM`). iTerm2 and Terminal.app are supported; anything else just prints the command to run. Cursor is no longer launched.
+- **Terminal.app needs Accessibility permission** (System Settings → Privacy & Security → Accessibility) because the new tab is opened by sending Cmd-T.
 
 ## Troubleshooting
 
 - **"not inside a git repository"** — the `--dir` path isn't a git repo (or nested under one).
 - **"directory already exists"** on `create` — an old worktree folder wasn't cleaned up. Run `./mws.sh remove --dir <path> <branch>` or `./mws.sh prune --dir <path>`.
-- **Nothing happens in iTerm2** — grant your terminal app Accessibility + Automation permissions for iTerm2 in System Settings → Privacy & Security.
-- **`cursor` command not found** — install it from Cursor's Command Palette ("Shell Command: Install 'cursor' command in PATH").

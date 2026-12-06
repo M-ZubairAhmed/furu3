@@ -14,8 +14,8 @@ Required:
 Commands:
 
   create --branch <name> [--base <branch>]
-    Create or reuse a git worktree, open iTerm2, start a Claude session, and
-    launch Cursor. If <branch-name> exists locally or on origin, it is reused.
+    Create or reuse a git worktree, then open a new tab in the current terminal
+    (iTerm2 or Terminal.app) running Claude there, titled after the branch. If <branch-name> exists locally or on origin, it is reused.
     Otherwise a new branch is created from --base (default: main), fetching
     origin/<base> first.
 
@@ -200,7 +200,7 @@ cmd_create() {
     # resume it by its session ID. Sessions live at
     # ~/.claude/projects/<cwd-with-slashes-as-dashes>/<session-id>.jsonl and
     # contain a {"type":"custom-title","customTitle":"<name>"} entry.
-    local claude_subcmd="--name ${branch_name}"
+    local claude_subcmd=""
     local claude_project_dir="${HOME}/.claude/projects/${worktree_path//\//-}"
     local needle="\"customTitle\":\"${branch_name}\""
     local f session_id=""
@@ -212,35 +212,50 @@ cmd_create() {
     done < <(ls -t "${claude_project_dir}"/*.jsonl 2>/dev/null)
     if [[ -n "$session_id" ]]; then
         claude_subcmd="--resume ${session_id}"
+    else
+        claude_subcmd="--name $(printf '%q' "$branch_name")"
     fi
 
-    echo "Opening workspace..."
-
-    # Pass path, branch, and claude args as AppleScript argv so any quotes/apostrophes
-    # in them can't break out of the heredoc or the inner shell command.
-    # 'quoted form of' handles shell-escaping for iTerm2's shell session.
-    # Open two tabs: first for Claude, second as a plain shell in the worktree.
-    osascript \
-        -e 'on run argv
-                set thePath to item 1 of argv
-                set theClaudeArgs to item 2 of argv
-                set claudeCmd to "cd " & quoted form of thePath & " && cursor . && claude " & theClaudeArgs
-                set cdCmd to "cd " & quoted form of thePath
-                tell application id "com.googlecode.iterm2"
-                    activate
-                    set newWindow to (create window with default profile)
-                    tell current session of newWindow
-                        write text claudeCmd
-                    end tell
-                    tell newWindow
-                        create tab with default profile
-                    end tell
-                    tell current session of current tab of newWindow
-                        write text cdCmd
-                    end tell
-                end tell
-            end run' \
-        -- "$worktree_path" "$claude_subcmd"
+    # Open a new tab in the terminal app we're running in, cd into the worktree,
+    # start Claude, and title the tab after the branch. Command and title are
+    # passed to AppleScript as argv so quotes in them can't break the script.
+    local launch_cmd="cd $(printf '%q' "$worktree_path") && claude ${claude_subcmd}"
+    local opened_tab="true"
+    case "${TERM_PROGRAM:-}" in
+        iTerm.app)
+            osascript \
+                -e 'on run argv
+                        tell application id "com.googlecode.iterm2"
+                            tell current window
+                                set newTab to (create tab with default profile)
+                                tell current session of newTab
+                                    set name to item 2 of argv
+                                    write text item 1 of argv
+                                end tell
+                            end tell
+                        end tell
+                    end run' \
+                -- "$launch_cmd" "$branch_name" >/dev/null
+            ;;
+        Apple_Terminal)
+            # Terminal.app has no "new tab" verb; Cmd-T via System Events needs
+            # Accessibility permission for this terminal.
+            osascript \
+                -e 'on run argv
+                        tell application "Terminal" to activate
+                        tell application "System Events" to keystroke "t" using command down
+                        delay 0.3
+                        tell application "Terminal"
+                            do script (item 1 of argv) in selected tab of front window
+                            set custom title of selected tab of front window to item 2 of argv
+                        end tell
+                    end run' \
+                -- "$launch_cmd" "$branch_name" >/dev/null
+            ;;
+        *)
+            opened_tab="false"
+            ;;
+    esac
 
     echo ""
     echo "Workspace ready!"
@@ -250,6 +265,11 @@ cmd_create() {
         echo "  Claude   : resuming session ${session_id}"
     else
         echo "  Claude   : new session"
+    fi
+    if [[ "$opened_tab" != "true" ]]; then
+        echo ""
+        echo "Unsupported terminal (${TERM_PROGRAM:-unknown}); start Claude with:"
+        echo "  ${launch_cmd}"
     fi
 }
 
