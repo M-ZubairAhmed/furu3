@@ -547,7 +547,7 @@ cmd_list() {
                     ts=$(git -C "$path" reflog show --date=unix "$branch" 2>/dev/null \
                         | tail -1 \
                         | grep -oE '@\{[0-9]+\}' \
-                        | tr -d '@{}')
+                        | tr -d '@{}' || true)
                 fi
                 if [[ -n "$ts" ]]; then
                     created=$(date -r "$ts" "+%d-%m-%y %H:%M" 2>/dev/null || echo "-")
