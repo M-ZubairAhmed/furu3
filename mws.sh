@@ -9,7 +9,7 @@ Arguments may be provided in any order where unambiguous.
 
 Required:
   --dir <path>     Path to the git repository the command should run against.
-  --branch <name>  Branch name. Required for create/remove.
+  --branch <name>  Branch name. Required for create; remove takes --branch or --path.
 
 Commands:
 
@@ -25,14 +25,19 @@ Commands:
       ./mws.sh create --dir ~/Workspace/mattermost/mattermost-plugin-calls --base release-9.0 --branch feature/new-widget 
       ./mws.sh create --dir ~/Workspace/mattermost/mattermost-plugin-calls --branch existing-branch
 
-  remove --branch <name> [--force]
+  remove (--branch <name> | --path <worktree-path>) [--force]
     Remove a worktree and delete its branch. Refuses if the worktree has
     uncommitted changes or the branch is ahead of its upstream; --force skips
     these checks and discards the work.
+    --path removes the worktree at that path (as shown in the LocalPath column
+    of 'list', relative to --dir), which works for detached worktrees too. For
+    a detached worktree it refuses if HEAD is not on any branch or remote, as
+    those commits would become unreachable.
 
     Examples:
       ./mws.sh remove --dir ~/Workspace/mattermost/mattermost-plugin-calls --branch MM-1234-fix-bug
       ./mws.sh remove --dir ~/Workspace/mattermost/mattermost-plugin-calls --branch MM-1234-fix-bug --force
+      ./mws.sh remove --dir ~/Workspace/mattermost/mattermost-plugin-calls --path .claude/worktrees/some-detached
 
   multi-remove <name>... [--force]
     Remove multiple worktrees in one call. Without --force, runs the same
@@ -381,6 +386,98 @@ cmd_remove() {
     echo "Done."
 }
 
+cmd_remove_path() {
+    local target="$1"
+    local force="${2:-}"
+
+    local repo_root
+    repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || {
+        echo "Error: not inside a git repository" >&2
+        exit 1
+    }
+
+    # Accept paths as 'list' prints them: absolute, ~-prefixed, or relative to the repo root.
+    [[ "$target" == "~/"* ]] && target="${HOME}/${target#\~/}"
+    [[ "$target" != /* ]] && target="${repo_root}/${target}"
+    if [[ ! -d "$target" ]]; then
+        echo "Error: worktree directory not found: ${target}" >&2
+        exit 1
+    fi
+    target=$(cd "$target" && pwd -P)
+
+    # Find the matching worktree entry and its branch (empty if detached).
+    local main_path="" cur_path="" found="" found_path="" wt_branch="" line
+    while IFS= read -r line; do
+        case "$line" in
+            "worktree "*)
+                cur_path="${line#worktree }"
+                [[ -z "$main_path" ]] && main_path="$cur_path"
+                ;;
+            "branch refs/heads/"*)
+                [[ "$found" == "true" && -z "$wt_branch" && "$cur_path" == "$found_path" ]] && wt_branch="${line#branch refs/heads/}"
+                ;;
+        esac
+        if [[ "$line" == "worktree "* && -z "$found" ]]; then
+            if [[ "$(cd "$cur_path" 2>/dev/null && pwd -P)" == "$target" ]]; then
+                found="true"; found_path="$cur_path"
+            fi
+        fi
+    done < <(git worktree list --porcelain)
+
+    if [[ "$found" != "true" ]]; then
+        echo "Error: not a worktree of this repository: ${target}" >&2
+        exit 1
+    fi
+    if [[ "$(cd "$main_path" && pwd -P)" == "$target" ]]; then
+        echo "Error: refusing to remove the main worktree: ${target}" >&2
+        exit 1
+    fi
+
+    if [[ "$force" != "true" ]]; then
+        local problems=()
+        if [[ -n "$(git -C "$target" status --porcelain 2>/dev/null)" ]]; then
+            problems+=("uncommitted changes in the worktree")
+        fi
+        if [[ -n "$wt_branch" ]]; then
+            local upstream ahead
+            upstream=$(git -C "$target" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)
+            if [[ -n "$upstream" ]]; then
+                ahead=$(git -C "$target" rev-list --count "${upstream}..HEAD" 2>/dev/null || echo 0)
+                (( ahead > 0 )) && problems+=("branch is ${ahead} commit(s) ahead of ${upstream}")
+            fi
+        else
+            # Detached: commits only reachable from this HEAD would be lost.
+            local head
+            head=$(git -C "$target" rev-parse HEAD 2>/dev/null || true)
+            if [[ -n "$head" && -z "$(git for-each-ref --contains "$head" --count=1 refs/heads refs/remotes 2>/dev/null)" ]]; then
+                problems+=("detached HEAD ${head:0:8} is not on any local or remote branch")
+            fi
+        fi
+        if (( ${#problems[@]} > 0 )); then
+            echo "Refusing to remove worktree '${target}':" >&2
+            local p
+            for p in "${problems[@]}"; do echo "  - $p" >&2; done
+            echo "" >&2
+            echo "Push/commit your work, or re-run with --force to discard it." >&2
+            exit 1
+        fi
+    fi
+
+    echo "Removing worktree at ${target}..."
+    if [[ "$force" == "true" ]]; then
+        git worktree remove --force "$target"
+    else
+        git worktree remove "$target"
+    fi
+
+    if [[ -n "$wt_branch" ]]; then
+        echo "Deleting local branch ${wt_branch}..."
+        git branch -D "$wt_branch" 2>/dev/null || echo "  (branch not found or already deleted)"
+    fi
+
+    echo "Done."
+}
+
 cmd_multi_remove() {
     local force="$1"; shift
     local branches=("$@")
@@ -681,6 +778,7 @@ branch_name=""
 branch_provided=""
 force=""
 dir_provided=""
+path_arg=""
 positional_args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -730,6 +828,14 @@ while [[ $# -gt 0 ]]; do
             branch_provided="true"
             shift 2
             ;;
+        --path)
+            if [[ $# -lt 2 ]]; then
+                echo "Error: --path requires a worktree path" >&2
+                exit 1
+            fi
+            path_arg="$2"
+            shift 2
+            ;;
         --force|-f)
             force="true"
             shift
@@ -766,8 +872,29 @@ if [[ "$dir_provided" != "true" ]]; then
     exit 1
 fi
 
+if [[ -n "$path_arg" && "$command" != "remove" && "$command" != "rm" ]]; then
+    echo "Error: --path is only valid for 'remove'" >&2
+    exit 1
+fi
+
 case "$command" in
-    create|remove|rm)
+    remove|rm)
+        if [[ "$branch_provided" == "true" && -n "$path_arg" ]]; then
+            echo "Error: pass either --branch or --path to '${command}', not both" >&2
+            exit 1
+        fi
+        if [[ "$branch_provided" != "true" && -z "$path_arg" ]]; then
+            echo "Error: --branch <name> or --path <worktree-path> is required for '${command}'" >&2
+            echo ""
+            usage
+            exit 1
+        fi
+        if [[ ${#positional_args[@]} -gt 0 ]]; then
+            echo "Error: unexpected argument(s): ${positional_args[*]}" >&2
+            exit 1
+        fi
+        ;;
+    create)
         if [[ "$branch_provided" != "true" ]]; then
             echo "Error: --branch <name> is required for '${command}'" >&2
             echo ""
@@ -819,7 +946,11 @@ case "$command" in
         cmd_create "$branch_name" "$base_branch"
         ;;
     remove|rm)
-        cmd_remove "$branch_name" "$force"
+        if [[ -n "$path_arg" ]]; then
+            cmd_remove_path "$path_arg" "$force"
+        else
+            cmd_remove "$branch_name" "$force"
+        fi
         ;;
     multi-remove|mrm)
         cmd_multi_remove "$force" "${positional_args[@]}"
