@@ -2,7 +2,7 @@
 
 > One command to spin up a dev workspace for any branch — git worktree + Claude session, wired together.
 
-A small macOS CLI that turns "I want to work on branch X" into a single command: it creates a git worktree and opens a new tab in your current terminal (iTerm2 or Terminal.app) with a named Claude session running in it, the tab titled after the branch. Removing a worktree is just as easy — with safety checks so you don't throw away uncommitted or unpushed work.
+A small macOS CLI that turns "I want to work on branch X" into a single command: it creates a git worktree and opens a new tab in your current terminal (iTerm2, Terminal.app, Ghostty, WezTerm, kitty, Warp, or a tmux window) with a named Claude session running in it, the tab titled after the branch. Removing a worktree is just as easy — with safety checks so you don't throw away uncommitted or unpushed work.
 
 ## What it does
 
@@ -102,8 +102,9 @@ Runs `git worktree prune -v`, then deletes local branches whose worktree directo
 
 ## Notes
 
-- **New tab, not new window.** `create` opens a tab in the terminal you ran it from (detected via `$TERM_PROGRAM`). iTerm2 and Terminal.app are supported; anything else just prints the command to run. Cursor is no longer launched.
-- **Terminal.app needs Accessibility permission** (System Settings → Privacy & Security → Accessibility) because the new tab is opened by sending Cmd-T.
+- **New tab, not new window.** `create` opens a tab in the terminal you ran it from (detected via `$TMUX`, `$KITTY_WINDOW_ID` and `$TERM_PROGRAM`). Supported: tmux (new window, takes priority over the outer terminal), iTerm2, Terminal.app, Ghostty, WezTerm, kitty and Warp. Anything else (e.g. the VS Code/Cursor integrated terminal) just prints the command to run.
+- **Terminal.app, Ghostty and Warp need Accessibility permission** (System Settings → Privacy & Security → Accessibility) because the new tab is opened by sending Cmd-T (and, for Ghostty/Warp, typing the command).
+- **kitty needs remote control** — set `allow_remote_control yes` in `kitty.conf`, otherwise the command is printed instead.
 
 ## Troubleshooting
 
