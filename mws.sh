@@ -15,7 +15,7 @@ Commands:
 
   create --branch <name> [--base <branch>]
     Create or reuse a git worktree, then open a new tab in the current terminal
-    (iTerm2, Terminal.app, Ghostty, WezTerm, kitty, Warp, or a tmux window)
+    (Terminal.app, iTerm2, Ghostty or cmux)
     running Claude there, titled after the branch. If <branch-name> exists locally or on origin, it is reused.
     Otherwise a new branch is created from --base (default: main), fetching
     origin/<base> first.
@@ -228,38 +228,19 @@ cmd_create() {
     local launch_cmd="cd $(printf '%q' "$worktree_path") && claude ${claude_subcmd}"
     local opened_tab="true"
     local term_kind="${TERM_PROGRAM:-}"
-    # tmux wins over the outer terminal: open a tmux window instead of a GUI tab.
-    if [[ -n "${TMUX:-}" ]]; then
-        term_kind="tmux"
-    elif [[ -n "${KITTY_WINDOW_ID:-}" ]]; then
-        term_kind="kitty"
+    if [[ -n "${CMUX_WORKSPACE_ID:-}" ]] && command -v cmux >/dev/null 2>&1; then
+        # cmux embeds Ghostty and reports TERM_PROGRAM=ghostty, but has its own CLI.
+        term_kind="cmux"
     fi
     case "$term_kind" in
-        tmux)
-            local pane
-            pane=$(tmux new-window -P -F '#{pane_id}' -n "$branch_name" -c "$worktree_path") &&
-                tmux send-keys -t "$pane" "$launch_cmd" Enter ||
+        cmux)
+            cmux new-workspace --name "$branch_name" --cwd "$worktree_path" \
+                --command "$launch_cmd" >/dev/null 2>&1 ||
                 opened_tab="false"
             ;;
-        WezTerm)
-            local pane
-            pane=$(wezterm cli spawn --cwd "$worktree_path") &&
-                wezterm cli set-tab-title --pane-id "$pane" "$branch_name" &&
-                printf '%s\n' "$launch_cmd" | wezterm cli send-text --pane-id "$pane" --no-paste ||
-                opened_tab="false"
-            ;;
-        kitty)
-            # Needs allow_remote_control in kitty.conf; falls back to printing otherwise.
-            local win
-            win=$(kitty @ launch --type=tab --cwd "$worktree_path" --tab-title "$branch_name" 2>/dev/null) &&
-                kitty @ send-text --match "id:${win}" "${launch_cmd}"$'\n' ||
-                opened_tab="false"
-            ;;
-        ghostty | WarpTerminal)
+        ghostty)
             # No scripting API for tabs: send Cmd-T and type the command. Needs
-            # Accessibility permission for this terminal.
-            local app_name="Ghostty"
-            [[ "$term_kind" == "WarpTerminal" ]] && app_name="Warp"
+            # Accessibility permission for Ghostty.
             local title_cmd="printf '\\e]2;%s\\a' $(printf '%q' "$branch_name")"
             osascript \
                 -e 'on run argv
@@ -271,7 +252,7 @@ cmd_create() {
                             key code 36
                         end tell
                     end run' \
-                -- "$launch_cmd" "$title_cmd" "$app_name" >/dev/null || opened_tab="false"
+                -- "$launch_cmd" "$title_cmd" "Ghostty" >/dev/null || opened_tab="false"
             ;;
         iTerm.app)
             osascript \
