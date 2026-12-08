@@ -146,19 +146,24 @@ cmd_create() {
         fi
     fi
 
-    # A branch can only be checked out in one worktree. Catch that here so the
-    # failure is explained up front instead of surfacing as a raw git error.
+    # A branch can only be checked out in one worktree. If another worktree
+    # (e.g. one at a different path, or whose branch was renamed) already holds
+    # it, reuse that worktree. The main repo itself is the one exception.
     if [[ "$reused_existing_worktree" != "true" ]]; then
         local holder
         if holder=$(worktree_holding_branch "$branch_name"); then
-            echo "Error: branch '${branch_name}' is already checked out at: ${holder}" >&2
             if [[ "$holder" == "$repo_root" ]]; then
+                echo "Error: branch '${branch_name}' is already checked out at: ${holder}" >&2
                 echo "That is the repository you ran this from. Switch it to another branch first:" >&2
                 echo "  git -C '${holder}' switch ${base_branch}" >&2
-            else
-                echo "Use that worktree, or run './mws.sh remove ${branch_name}' first." >&2
+                exit 1
             fi
-            exit 1
+            worktree_path="$holder"
+            source_desc="existing worktree"
+            reused_existing_worktree="true"
+            echo "Reusing existing worktree..."
+            echo "  Branch: ${branch_name} (${source_desc})"
+            echo "  Path:   ${worktree_path}"
         fi
     fi
 
