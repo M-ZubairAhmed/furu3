@@ -16,9 +16,10 @@ Commands:
   create --branch <name> [--base <branch>]
     Create or reuse a git worktree, then open a new tab in the current terminal
     (Terminal.app, iTerm2, Ghostty or cmux)
-    running Claude there, titled after the branch. If <branch-name> exists locally or on origin, it is reused.
-    Otherwise a new branch is created from --base (default: main), fetching
-    origin/<base> first.
+    running Claude there, titled after the branch. Fetches origin first and
+    fails if the fetch fails. If <branch-name> exists locally or on origin, it
+    is reused. Otherwise a new branch is created from origin/<base> (--base,
+    default: main), or from local <base> if origin has no such branch.
 
     Examples:
       ./mws.sh create --dir ~/Workspace/mattermost/mattermost-plugin-calls --branch MM-1234-fix-bug
@@ -169,6 +170,15 @@ cmd_create() {
 
     # Reuse the branch if it already exists locally or on origin; otherwise create it
     if [[ "$reused_existing_worktree" != "true" ]]; then
+        # Fetch first so the origin/<branch> check below and origin/<base> are
+        # current. A stale ref could miss a recently pushed branch and create a
+        # new one with the same name instead of tracking it.
+        echo "Fetching origin..."
+        git fetch origin || {
+            echo "Error: 'git fetch origin' failed; not creating the worktree from possibly stale refs." >&2
+            exit 1
+        }
+
         if git show-ref --verify --quiet "refs/heads/${branch_name}"; then
             source_desc="existing local branch"
             echo "Creating worktree..."
@@ -180,12 +190,10 @@ cmd_create() {
             echo "  Branch: ${branch_name} (${source_desc})"
             git worktree add -b "$branch_name" "$worktree_path" "origin/${branch_name}"
         else
-            # New branch: fetch origin/<base> first so we start from the latest.
-            # If origin doesn't have <base> (purely local base), fall back to local.
+            # New branch: start from the just-fetched origin/<base>. If origin
+            # doesn't have <base> (purely local base), fall back to local.
             local start_point="$base_branch"
-            if git ls-remote --exit-code --heads origin "$base_branch" >/dev/null 2>&1; then
-                echo "Fetching origin/${base_branch}..."
-                git fetch origin "$base_branch" || echo "  (fetch failed, using local ${base_branch})" >&2
+            if git show-ref --verify --quiet "refs/remotes/origin/${base_branch}"; then
                 start_point="origin/${base_branch}"
             fi
             source_desc="new, based on ${start_point}"
