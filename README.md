@@ -25,8 +25,8 @@ furu3 is written in Swift. All of the logic lives in the **Furu3Core** library, 
 ```bash
 git clone git@github.com:M-ZubairAhmed/furu3.git
 cd furu3
-make install                 # builds a release binary and copies it to /usr/local/bin/furu3
-make install PREFIX=~/.local # or somewhere else
+make install                 # builds a release binary and copies it to ~/.local/bin/furu3
+make install PREFIX=/usr/local # or somewhere else (may need sudo)
 ```
 
 `make uninstall` removes it. You can also open `Furu3.xcodeproj` in Xcode and run the `furu3` scheme.

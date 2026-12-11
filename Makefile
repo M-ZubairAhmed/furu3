@@ -1,4 +1,4 @@
-PREFIX ?= /usr/local
+PREFIX ?= $(HOME)/.local
 DERIVED := .build/xcode
 CONFIG ?= Release
 BIN := $(DERIVED)/Build/Products/$(CONFIG)/furu3
